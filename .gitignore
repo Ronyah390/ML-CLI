@@ -5,6 +5,9 @@
 *.log
 *.db
 
+# Local vector store (Chroma) — generated at runtime, not source
+db/chroma/
+
 # Python & testing cache
 __pycache__/
 .pytest_cache/
