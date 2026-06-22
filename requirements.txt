@@ -1,5 +1,9 @@
-tiktoken==0.7.0
-rich==13.7.1
-python-dotenv==1.0.1
-openai==1.30.1
-httpx==0.27.0
+# Core runtime — all pure-Python, install with zero compilation (Termux-friendly).
+rich>=13.7.1
+python-dotenv>=1.0.1
+httpx>=0.27.0
+
+# Optional: exact token counts for cost display. Heavy (Rust) build — skip on
+# platforms without a compiler; the app falls back to a char-based estimate.
+# Install with:  pip install tiktoken
+# tiktoken>=0.7.0

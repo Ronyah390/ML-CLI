@@ -6,47 +6,35 @@ from pathlib import Path
 from orchestrator import MultiAgentOrchestrator
 from agents.api.api_agent import APIAgent
 
-# ── Mocking classes for tool calling tests ──────────────────────────────────────
+# ── Helpers: build OpenAI-compatible JSON completion dicts for mocking ──────────
+# The agent now talks raw httpx, so we mock its `_create_completion` seam, which
+# returns the parsed JSON (a plain dict) — no SDK objects needed.
 
-class MockFunction:
-    def __init__(self, name, arguments):
-        self.name = name
-        self.arguments = arguments
+def _completion(content=None, tool_calls=None):
+    msg = {"role": "assistant", "content": content}
+    if tool_calls:
+        msg["tool_calls"] = tool_calls
+    return {"choices": [{"message": msg}]}
 
-class MockToolCall:
-    def __init__(self, id, name, arguments):
-        self.id = id
-        self.function = MockFunction(name, arguments)
 
-class MockMessage:
-    def __init__(self, content, tool_calls=None):
-        self.content = content
-        self.tool_calls = tool_calls or []
-        self.role = "assistant"
+def _tool_call(call_id, name, arguments):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
 
-class MockChoice:
-    def __init__(self, content, tool_calls=None):
-        self.message = MockMessage(content, tool_calls)
 
-class MockResponse:
-    def __init__(self, content, tool_calls=None):
-        self.choices = [MockChoice(content, tool_calls)]
+def _sequential_completion(responses):
+    """An async `_create_completion` stand-in that yields responses in order."""
+    state = {"i": 0}
 
-class MockChatCompletions:
-    def __init__(self, responses):
-        self.responses = responses
-        self.calls = 0
-
-    async def create(self, **kwargs):
-        res = self.responses[self.calls]
-        self.calls += 1
+    async def fake(model, messages, enable_tools, **kwargs):
+        res = responses[state["i"]]
+        state["i"] += 1
         return res
 
-class MockClient:
-    def __init__(self, responses):
-        self.chat = type('obj', (object,), {
-            'completions': MockChatCompletions(responses)
-        })()
+    return fake
 
 
 # ── Fake agent for flow verification ───────────────────────────────────────────
@@ -170,10 +158,10 @@ class TestAPIAgentToolCalling(unittest.IsolatedAsyncioTestCase):
     async def test_api_agent_tool_calling_loop(self):
         # Prepare mock responses: first returns a tool call, second returns final answer text.
         responses = [
-            MockResponse(None, tool_calls=[MockToolCall("call_1", "write_file", '{"path": "temp_test.txt", "content": "hello tool execution"}')]),
-            MockResponse("File has been successfully created.")
+            _completion(None, tool_calls=[_tool_call("call_1", "write_file", '{"path": "temp_test.txt", "content": "hello tool execution"}')]),
+            _completion("File has been successfully created."),
         ]
-        self.agent.client = MockClient(responses)
+        self.agent._create_completion = _sequential_completion(responses)
 
         result = await self.agent.call("write hello to temp_test.txt", enable_tools=True)
         self.assertTrue(result["success"])
@@ -184,25 +172,13 @@ class TestAPIAgentToolCalling(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.temp_file.read_text(encoding='utf-8'), "hello tool execution")
 
     async def test_api_agent_tool_calling_fallback(self):
-        # Prepare a mock completions endpoint that raises an error when 'tools' is present
-        # but succeeds with a text-only response when retried without 'tools'.
-        class MockFailingChatCompletions:
-            def __init__(self):
-                self.calls = 0
+        # The endpoint raises when tools are sent, but succeeds text-only on retry.
+        async def fake_create(model, messages, enable_tools, **kwargs):
+            if enable_tools:
+                raise Exception("Invalid parameter: tools parameter is not supported by this model.")
+            return _completion("Text-only fallback response")
 
-            async def create(self, **kwargs):
-                self.calls += 1
-                if "tools" in kwargs:
-                    raise Exception("Invalid parameter: tools parameter is not supported by this model.")
-                return MockResponse("Text-only fallback response")
-
-        class MockFailingClient:
-            def __init__(self):
-                self.chat = type('obj', (object,), {
-                    'completions': MockFailingChatCompletions()
-                })()
-
-        self.agent.client = MockFailingClient()
+        self.agent._create_completion = fake_create
 
         result = await self.agent.call("do something", enable_tools=True)
         self.assertTrue(result["success"])
@@ -244,10 +220,10 @@ class TestAPIAgentToolCalling(unittest.IsolatedAsyncioTestCase):
         agent = APIAgent("openrouter", "openrouter")
 
         responses = [
-            MockResponse(None, tool_calls=[MockToolCall("call_1", "write_file", '{"path": "temp_action.txt", "content": "action log"}')]),
-            MockResponse("Final synthesized answer")
+            _completion(None, tool_calls=[_tool_call("call_1", "write_file", '{"path": "temp_action.txt", "content": "action log"}')]),
+            _completion("Final synthesized answer"),
         ]
-        agent.client = MockClient(responses)
+        agent._create_completion = _sequential_completion(responses)
 
         orch = MultiAgentOrchestrator()
         orch.api_agents = {"openrouter": agent}

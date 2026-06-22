@@ -11,7 +11,7 @@ import os
 import re
 import logging
 import json
-from openai import AsyncOpenAI
+import httpx
 from agents.base_agent import BaseAgent
 from optimizer.token_manager import TokenManager
 from agents.api.tools import TOOLS, execute_tool
@@ -101,10 +101,6 @@ class APIAgent(BaseAgent):
             or os.getenv(model_env(provider), "")
             or cfg["default_model"]
         ).strip().strip("'\"")
-        self.client = (
-            AsyncOpenAI(api_key=self.api_key, base_url=self.base_url)
-            if self.api_key else None
-        )
 
     @property
     def emoji(self) -> str:
@@ -114,20 +110,34 @@ class APIAgent(BaseAgent):
     def blurb(self) -> str:
         return PROVIDERS[self.provider]["blurb"]
 
-    async def _chat_completion_with_tools(self, model: str, messages: list, enable_tools: bool, **kwargs):
-        args = {
+    async def _create_completion(self, model: str, messages: list, enable_tools: bool, **kwargs) -> dict:
+        """POST to the OpenAI-compatible /chat/completions endpoint (pure httpx).
+
+        Returns the parsed JSON dict. Raises with the response body included so
+        the caller can detect 'tools not supported' and fall back to text-only.
+        """
+        url = self.base_url.rstrip("/") + "/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
             "model": model,
             "messages": messages,
             "temperature": kwargs.get("temperature", 0.7),
-            "timeout": kwargs.get("timeout", 90),
         }
         if enable_tools:
-            args["tools"] = TOOLS
-            args["tool_choice"] = "auto"
-        return await self.client.chat.completions.create(**args)
+            payload["tools"] = TOOLS
+            payload["tool_choice"] = "auto"
+
+        async with httpx.AsyncClient(timeout=kwargs.get("timeout", 90)) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code >= 400:
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text}")
+            return resp.json()
 
     async def call(self, prompt: str, **kwargs) -> dict:
-        if not self.client:
+        if not self.api_key:
             return {
                 "agent": self.name,
                 "output": f"Error: {key_env(self.provider)} not set",
@@ -142,29 +152,32 @@ class APIAgent(BaseAgent):
 
         try:
             try:
-                response = await self._chat_completion_with_tools(model, messages, enable_tools, **kwargs)
+                data = await self._create_completion(model, messages, enable_tools, **kwargs)
             except Exception as e:
                 err_str = str(e).lower()
                 if enable_tools and ("tools" in err_str or "tool_choice" in err_str or "not support" in err_str or "invalid" in err_str):
                     logger.warning(f"{self.name} ({model}) does not support tool calling. Falling back to text-only.")
                     enable_tools = False
-                    response = await self._chat_completion_with_tools(model, messages, enable_tools=False, **kwargs)
+                    data = await self._create_completion(model, messages, enable_tools=False, **kwargs)
                 else:
                     raise e
 
             while True:
-                message = response.choices[0].message
-                if not message.tool_calls:
+                message = data["choices"][0]["message"]
+                tool_calls = message.get("tool_calls")
+                if not tool_calls:
                     break
 
                 messages.append(message)
 
-                for tool_call in message.tool_calls:
-                    tool_name = tool_call.function.name
+                for tool_call in tool_calls:
+                    fn = tool_call.get("function", {})
+                    tool_name = fn.get("name")
                     tool_args = {}
-                    if tool_call.function.arguments:
+                    raw_args = fn.get("arguments")
+                    if raw_args:
                         try:
-                            tool_args = json.loads(tool_call.function.arguments)
+                            tool_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
                         except Exception as json_err:
                             logger.error(f"Failed to parse tool arguments: {json_err}")
 
@@ -187,14 +200,15 @@ class APIAgent(BaseAgent):
 
                     messages.append({
                         "role": "tool",
-                        "tool_call_id": tool_call.id,
+                        "tool_call_id": tool_call.get("id"),
                         "name": tool_name,
                         "content": str(result),
                     })
 
-                response = await self._chat_completion_with_tools(model, messages, enable_tools, **kwargs)
+                data = await self._create_completion(model, messages, enable_tools, **kwargs)
 
-            content = response.choices[0].message.content if response.choices else None
+            choices = data.get("choices")
+            content = choices[0]["message"].get("content") if choices else None
             if not content or not content.strip():
                 return {
                     "agent": self.name,

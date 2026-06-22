@@ -1,7 +1,15 @@
-import tiktoken
+# tiktoken gives exact token counts but is a heavy (Rust) optional dependency —
+# not always installable on minimal platforms (e.g. Termux). When it's absent we
+# fall back to a fast char-based estimate so cost display still works everywhere.
+try:
+    import tiktoken
+except Exception:  # pragma: no cover - import guard
+    tiktoken = None
 
 # Default encoder for OpenAI models (cl100k_base is used by most modern models)
 ENCODING_NAME = "cl100k_base"
+# Rough heuristic when tiktoken isn't installed: ~4 characters per token.
+_CHARS_PER_TOKEN = 4
 
 # Hard limits for API agents
 BUDGETS = {
@@ -12,20 +20,27 @@ BUDGETS = {
 
 class TokenManager:
     def __init__(self):
-        try:
-            self.encoder = tiktoken.get_encoding(ENCODING_NAME)
-        except Exception:
-            self.encoder = tiktoken.get_encoding("gpt-3.5-turbo")
-            
+        self.encoder = None
+        if tiktoken is not None:
+            try:
+                self.encoder = tiktoken.get_encoding(ENCODING_NAME)
+            except Exception:
+                try:
+                    self.encoder = tiktoken.get_encoding("gpt-3.5-turbo")
+                except Exception:
+                    self.encoder = None
+
         self.total_input_tokens = 0
         self.total_output_tokens = 0
         self.total_cost_usd = 0.0
 
     def count_tokens(self, text: str) -> int:
-        """Counts the number of tokens in a string using tiktoken."""
+        """Count tokens via tiktoken if available, else a char-based estimate."""
         if not text:
             return 0
-        return len(self.encoder.encode(text))
+        if self.encoder is not None:
+            return len(self.encoder.encode(text))
+        return max(1, len(text) // _CHARS_PER_TOKEN)
 
     def record_usage(self, agent_name: str, input_text: str, output_text: str, model_name: str = None) -> dict:
         """Records token usage and calculates approximate cost (USD)."""
