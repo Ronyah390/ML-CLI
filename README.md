@@ -23,6 +23,8 @@ Once installed, just type **`ml`** (or `ML`) from **any folder** to start.
 - **Live tool progress** — real-time `Running write_file(...) …` / `Ran write_file ✓`.
 - **Custom endpoints & keys** — works with any OpenAI-compatible endpoint
   (OpenRouter, TokenRouter, Ollama, LM Studio, custom gateways) via `/url` and `/setkey`.
+- **Lightweight, pure-Python install** — no compiler, no Rust toolchain. Installs
+  in seconds on PCs, servers, and even **Android (Termux)**.
 
 ---
 
@@ -30,6 +32,10 @@ Once installed, just type **`ml`** (or `ML`) from **any folder** to start.
 
 - **Python 3.8+** (check with `python --version`)
 - **git** (to clone the repo)
+
+That's it. Dependencies are **pure-Python** (`rich`, `python-dotenv`, `httpx`) —
+no C/Rust compiler or build toolchain required, so installs never need to compile
+anything.
 
 ---
 
@@ -86,6 +92,28 @@ python main.py
 </details>
 
 To **uninstall** later: `pip uninstall ml-cli`.
+
+### 📱 Android (Termux)
+
+Because the dependencies are pure-Python, the normal steps just work on a phone —
+no `rust`, `libgc`, or proot needed:
+
+```bash
+pkg install python git -y
+git clone https://github.com/Ronyah390/ML-CLI.git
+cd ML-CLI
+pip install -e .
+ml
+```
+
+### Optional: exact token counts
+
+Cost is shown using a fast built-in estimate. For precise token counts, install
+the optional `tiktoken` extra (needs a compiler — fine on PCs, skip on Termux):
+
+```bash
+pip install -e ".[tokens]"
+```
 
 ---
 
