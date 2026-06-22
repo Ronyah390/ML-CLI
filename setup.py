@@ -1,10 +1,9 @@
 from setuptools import setup, find_packages
 
 setup(
-    name="tribrain",
-    version="1.0.0",
-    description="TriBrain Multi-Agent AI Orchestration System",
-    author="Google DeepMind Team",
+    name="ml-cli",
+    version="3.0.0",
+    description="ML CLI — Multi-Agent AI Orchestrator: runs independent LLM agents in parallel from your terminal",
     packages=find_packages(),
     py_modules=["main", "orchestrator"],
     install_requires=[
@@ -16,7 +15,10 @@ setup(
     ],
     entry_points={
         "console_scripts": [
-            "ML=main:main_entry"
+            # Both names registered so `ml` and `ML` work from any directory,
+            # on Windows (case-insensitive) and Linux/macOS (case-sensitive).
+            "ml=main:main_entry",
+            "ML=main:main_entry",
         ]
     },
     classifiers=[
