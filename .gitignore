@@ -1,0 +1,25 @@
+# Private credentials
+.env
+
+# Logs and databases
+*.log
+*.db
+
+# Python & testing cache
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Distribution / installation files
+build/
+dist/
+*.egg-info/
+tribrain.egg-info/
+
+# Task execution outputs
+.ml_tasks/
+temp_*.txt
+host.txt
+test_tool.txt
+src/
+manual_test/
